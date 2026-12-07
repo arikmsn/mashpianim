@@ -3,6 +3,9 @@
 // Pure data (imported by lib/site-content.ts). Markdown subset of lib/markdown.ts: ## / ### headings, "- " and
 // "1. " lists, **bold**, [text](/path) links. {price_min} {discount} {creators} {videos} are filled at render time.
 // Written on 2026-11-27 by a write → edit → fact-check workflow against the product facts (STATUS item 28).
+// The creator-facing nine live in lib/blog-posts-creators.ts and are spread in below (owner, 2026-12-08).
+
+import { CREATOR_POST_DEFAULTS } from "./blog-posts-creators.ts";
 
 export interface BlogPostDefault {
   slug: string;
@@ -492,4 +495,5 @@ export const BLOG_POST_DEFAULTS: readonly BlogPostDefault[] = [
       "תיק עבודות של יוצר UGC לא נבנה מעוקבים. הוא נבנה מחמישה סרטונים אנכיים, מוארים היטב, עם קול נקי ומבנה פשוט, שמראים מוצר בשימוש אמיתי. את החמישה האלה אפשר לצלם בבית, בטלפון, במוצרים שכבר יש לכם. כשהם מוכנים, [פתחו פרופיל יוצר](/register?type=creator), העלו אותם וסמנו את המוצרים שתרצו לקבל במתנה ולצלם.",
     ].join("\n"),
   },
+  ...CREATOR_POST_DEFAULTS,
 ];
