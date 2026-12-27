@@ -1,6 +1,6 @@
 # Mashpian — Developer Handoff
 
-Last updated: 2026-12-27 (QA agent login in §2, §4, §5, §7; the rest dates from 2026-11-02 — docs/STATUS.md carries everything since). Written for whoever (human or AI) picks up development next.
+Last updated: 2026-12-27 (QA agent login in §2, §4, §5, §7). Written for whoever (human or AI) picks up development next.
 Read this together with `CLAUDE.md` (conventions) and the product spec doc:
 https://claude.ai/artifact/NGJAQESGe2XRZxzU6VSkRx (Hebrew, living document — journeys, rules, roadmap, open decisions).
 
