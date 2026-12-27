@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence, type PanInfo } from "framer-motion";
 import { Avatar, Badge, Button, Card, Modal, useToast } from "@/components/ui";
 import { ProfileModal, CreditsAccess, MomentSheet } from "@/components/features";
-import { swrFetch, fetchJson } from "@/lib/client-cache";
+import { swrFetch, fetchJson, PROFILE_UPDATED_EVENT } from "@/lib/client-cache";
 import { nextPreviewIndex } from "@/lib/deck";
 import { CREDITS_CONTACT_NOTICE, creditsCardHint } from "@/lib/credits";
 import { purchaseOutcomeText } from "@/lib/payments";
@@ -301,7 +301,9 @@ export default function BrandDiscoverPage() {
   }, [toast]);
 
   // A business with no product gets a nudge once per session (owner, 2026-11-23): without a product nobody can
-  // heart it, and a heart is always sent on a product. Shown a moment after the screen settles.
+  // heart it, and a heart is always sent on a product. Shown a moment after the screen settles — and never on
+  // top of the terms popup (QA agent, 2026-12-27: the two modals stacked on a first visit); while the terms
+  // gate is up the nudge waits for the acceptance (PROFILE_UPDATED_EVENT) and only then takes its timer.
   const [nudgeOpen, setNudgeOpen] = useState(false);
   useEffect(() => {
     if (loading || products.length > 0) return;
@@ -310,13 +312,25 @@ export default function BrandDiscoverPage() {
     } catch {
       return;
     }
-    const t = setTimeout(() => {
-      try {
-        window.sessionStorage.setItem(ADD_PRODUCT_NUDGE_KEY, "1");
-      } catch {}
-      setNudgeOpen(true);
-    }, 1200);
-    return () => clearTimeout(t);
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (document.querySelector("[data-terms-gate]")) return false;
+      t = setTimeout(() => {
+        try {
+          window.sessionStorage.setItem(ADD_PRODUCT_NUDGE_KEY, "1");
+        } catch {}
+        setNudgeOpen(true);
+      }, 1200);
+      return true;
+    };
+    const onProfileUpdated = () => {
+      if (schedule()) window.removeEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+    };
+    if (!schedule()) window.addEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+    return () => {
+      window.removeEventListener(PROFILE_UPDATED_EVENT, onProfileUpdated);
+      if (t) clearTimeout(t);
+    };
   }, [loading, products.length]);
 
   const applyCounts = useCallback((data: { chose_you?: number; match?: number }) => {

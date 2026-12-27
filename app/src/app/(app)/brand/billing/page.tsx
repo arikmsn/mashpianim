@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card } from "@/components/ui";
 import { CreditsAccess } from "@/components/features";
-import { fetchJson, readCache, swrFetch } from "@/lib/client-cache";
+import { readCache, swrFetch } from "@/lib/client-cache";
 import { BILLING_CONTENT_DEFAULTS, fillTemplate, mergeBillingContent, parseBullets, parseFaq, type BillingContent } from "@/lib/billing-content";
 import { formatILS, savingsVsSingle, type PackageId, type PackageOffer } from "@/lib/payments";
-import { formatDateHe } from "@/lib/dates";
+import { formatDateTimeHe } from "@/lib/dates";
 
 type PackagesPayload = {
   enabled: boolean;
@@ -38,8 +38,10 @@ export default function BrandBillingPage() {
     const cached = readCache<{ content?: unknown }>("/api/admin/content");
     return cached ? mergeBillingContent(cached.content) : { ...BILLING_CONTENT_DEFAULTS };
   });
-  const [offer, setOffer] = useState<PackagesPayload | null>(null);
-  const [history, setHistory] = useState<HistoryPayload | null>(null);
+  // Start from the cached copies so a returning visitor sees prices at once (QA agent, 2026-12-27:
+  // the blank cards during the fetch read as "the page is broken"); fresh data still replaces them below
+  const [offer, setOffer] = useState<PackagesPayload | null>(() => readCache<PackagesPayload>("/api/payments/packages") || null);
+  const [history, setHistory] = useState<HistoryPayload | null>(() => readCache<HistoryPayload>("/api/payments/history") || null);
   const [selected, setSelected] = useState<PackageId | null>(null);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [tab, setTab] = useState<"orders" | "movements">("orders");
@@ -48,13 +50,13 @@ export default function BrandBillingPage() {
 
   useEffect(() => {
     swrFetch<{ content?: unknown }>("/api/admin/content", (data) => setContent(mergeBillingContent(data?.content)));
-    fetchJson<PackagesPayload>("/api/payments/packages").then((d) => {
+    swrFetch<PackagesPayload>("/api/payments/packages", (d) => {
       if (!d || !Array.isArray(d.packages)) return;
       setOffer(d);
       const best = d.packages.find((p) => p.best) || d.packages[0];
       if (best) setSelected((s) => s || best.id);
     });
-    fetchJson<HistoryPayload>("/api/payments/history").then((d) => setHistory(d && Array.isArray(d.orders) ? d : { orders: [], movements: [] }));
+    swrFetch<HistoryPayload>("/api/payments/history", (d) => setHistory(d && Array.isArray(d.orders) ? d : { orders: [], movements: [] }));
   }, []);
 
   const packages = offer?.packages || [];
@@ -85,8 +87,14 @@ export default function BrandBillingPage() {
         <Card padding="md">
           <p className="text-xs text-neutral-500">{content.balance_label}</p>
           <p className="text-3xl font-bold mt-1">
-            {offer ? (balance.remaining === 0 ? "אין סרטונים" : `${balance.remaining} ${balance.remaining === 1 ? "סרטון" : "סרטונים"}`) : "…"}
-            {offer && balance.total > 0 && <span className="text-sm font-normal text-neutral-400"> מתוך {balance.total}</span>}
+            {offer ? (
+              <>
+                {balance.remaining === 0 ? "אין סרטונים" : `${balance.remaining} ${balance.remaining === 1 ? "סרטון" : "סרטונים"}`}
+                {balance.total > 0 && <span className="text-sm font-normal text-neutral-400"> מתוך {balance.total}</span>}
+              </>
+            ) : (
+              <span className="inline-block h-8 w-36 rounded-lg bg-neutral-100 animate-pulse align-middle" aria-label="טוען את היתרה" />
+            )}
           </p>
           <p className="text-sm text-neutral-600 mt-2">{content.balance_note}</p>
         </Card>
@@ -104,8 +112,14 @@ export default function BrandBillingPage() {
             </div>
           )}
           {!offer ? (
-            <div className="grid grid-cols-2 gap-3">
-              {[1, 2, 3, 4].map((i) => <div key={i} className="h-36 rounded-2xl bg-white border border-neutral-100 animate-pulse" />)}
+            <div className="grid grid-cols-2 gap-3" aria-busy="true" aria-label="טוען את החבילות">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-36 rounded-2xl bg-white border border-neutral-100 p-4 space-y-3">
+                  <div className="h-3 w-16 rounded bg-neutral-100 animate-pulse" />
+                  <div className="h-9 w-12 rounded-lg bg-neutral-100 animate-pulse" />
+                  <div className="h-5 w-20 rounded bg-neutral-100 animate-pulse" />
+                </div>
+              ))}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
@@ -240,7 +254,7 @@ export default function BrandBillingPage() {
                       <div className="flex items-center justify-between gap-3 px-1">
                         <div>
                           <p className="text-sm font-medium">{o.credits === 1 ? "סרטון אחד" : `${o.credits} סרטונים`} · {formatILS(o.amount)}</p>
-                          <p className="text-[11px] text-neutral-400">{formatDateHe(o.created_at)}{o.payment_id ? ` · אסמכתה ${o.payment_id}` : ""}</p>
+                          <p className="text-[11px] text-neutral-400">{formatDateTimeHe(o.created_at)}{o.payment_id ? ` · אסמכתה ${o.payment_id}` : ""}</p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {o.status === "completed" && o.document_id && (
@@ -271,7 +285,7 @@ export default function BrandBillingPage() {
                   <div className="flex items-center justify-between gap-3 px-1">
                     <div>
                       <p className="text-sm">{m.text}</p>
-                      <p className="text-[11px] text-neutral-400">{formatDateHe(m.at)}</p>
+                      <p className="text-[11px] text-neutral-400">{formatDateTimeHe(m.at)}</p>
                     </div>
                     {m.delta !== null && (
                       <span className={`text-sm font-bold ${m.delta > 0 ? "text-emerald-600" : "text-neutral-700"}`}>{m.delta > 0 ? `+${m.delta}` : m.delta}</span>
@@ -296,7 +310,7 @@ export default function BrandBillingPage() {
             className="w-full py-4 rounded-full bg-pink-500 text-white font-bold shadow-xl shadow-pink-500/30 active:bg-pink-600 disabled:opacity-60"
           >
             {!offer
-              ? "…"
+              ? "טוען את המחירים..."
               : offer.enabled && chosen
                 ? fillTemplate(content.cta, { label: chosen.label, price: formatILS(chosen.price) })
                 : content.cta_contact}

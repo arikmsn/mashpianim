@@ -60,8 +60,11 @@ export function CreditsAccess({ open, onClose, total, used, startAtContact = fal
   }, [open, initialPackage]);
 
   const online = !!offer?.enabled && (offer?.packages.length || 0) > 0;
-  const showContact = open && !online && (contactOpen || startAtContact);
-  const showNotice = open && !online && !showContact;
+  // While the packages are still being fetched the purchase sheet itself shows a skeleton — a separate
+  // "checking" popup over the sheet confused buyers (QA agent, 2026-12-27)
+  const checking = open && offer === null;
+  const showContact = open && !checking && !online && (contactOpen || startAtContact);
+  const showNotice = open && !checking && !online && !showContact;
   const discount = offer?.discount && offer.discount.pct > 0 && offer.discount.eligible ? offer.discount.pct : 0;
 
   function close() {
@@ -101,7 +104,19 @@ export function CreditsAccess({ open, onClose, total, used, startAtContact = fal
 
   return (
     <>
-      <Modal open={open && online} onClose={close} title="רכישת סרטונים" size="md" className="max-h-[90vh] overflow-y-auto">
+      <Modal open={open && (online || checking)} onClose={close} title="רכישת סרטונים" size="md" className="max-h-[90vh] overflow-y-auto">
+        {checking ? (
+          <div className="space-y-4" aria-busy="true" aria-label="טוען את החבילות">
+            <div className="h-4 w-3/4 rounded bg-neutral-100 animate-pulse" />
+            <div className="grid grid-cols-2 gap-2">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-24 rounded-2xl bg-neutral-100 animate-pulse" />
+              ))}
+            </div>
+            <div className="h-10 rounded-xl bg-neutral-100 animate-pulse" />
+            <div className="h-12 rounded-full bg-pink-100 animate-pulse" />
+          </div>
+        ) : (
         <div className="space-y-4">
           <p className="text-sm text-neutral-600">{creditsSummary(total, used)} כל סרטון בחבילה = אישור שיתוף פעולה אחד עם יוצר/ת.</p>
           {discount > 0 && (
@@ -160,6 +175,7 @@ export function CreditsAccess({ open, onClose, total, used, startAtContact = fal
             סגירה
           </Button>
         </div>
+        )}
       </Modal>
 
       <Modal open={showNotice} onClose={close} size="sm">
@@ -168,13 +184,9 @@ export function CreditsAccess({ open, onClose, total, used, startAtContact = fal
           <div className="space-y-2">
             <h3 className="text-lg font-bold">רכישת סרטונים</h3>
             <p className="text-sm text-neutral-600">{creditsSummary(total, used)}</p>
-            {offer === null ? (
-              <p className="text-sm text-neutral-400">בודקים אפשרויות רכישה...</p>
-            ) : (
-              <p className="text-sm text-neutral-800 bg-pink-50 rounded-xl px-3 py-2 text-right">{CREDITS_HOW_TO}</p>
-            )}
+            <p className="text-sm text-neutral-800 bg-pink-50 rounded-xl px-3 py-2 text-right">{CREDITS_HOW_TO}</p>
           </div>
-          <Button fullWidth disabled={offer === null} onClick={() => setContactOpen(true)}>
+          <Button fullWidth onClick={() => setContactOpen(true)}>
             ✉️ לצור קשר
           </Button>
           {showPageLink && (

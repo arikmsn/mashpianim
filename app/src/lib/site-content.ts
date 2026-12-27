@@ -239,7 +239,7 @@ export const SITE_CONTENT_SCHEMA = [
       { key: "gallery_heart", label: "צעד 1, כפתור הלב (קוראי מסך)", type: "text", default: "לב: רוצים את היוצר/ת", max: 30 },
       { key: "gallery_pass", label: "צעד 1, כפתור הדילוג (קוראי מסך)", type: "text", default: "דילוג", max: 30 },
       { key: "bento2_title", label: "צעד 2, כותרת", type: "text", default: "התאמה הדדית", max: 30 },
-      { key: "bento2_desc", label: "צעד 2, טקסט", type: "textarea", default: "לב מהעסק, לב מהיוצר, ויש חיבור. הקרדיט יורד רק כשיש התאמה.", max: 140 },
+      { key: "bento2_desc", label: "צעד 2, טקסט", type: "textarea", default: "לב מהעסק, לב מהיוצר, ויש חיבור. סרטון יורד מהיתרה רק כשיש התאמה.", max: 140 },
       { key: "bento2_sample", label: "צעד 2, שורת הדגמה", type: "text", default: "היוצרת אישרה את הבקשה", max: 40 },
       { key: "bento2_sample_tag", label: "צעד 2, תגית הדגמה", type: "text", default: "חיבור", max: 16 },
       { key: "bento3_title", label: "צעד 3, כותרת", type: "text", default: "צ'אט מנוהל עד הסרטון", max: 30 },

@@ -176,7 +176,7 @@ export function TermsPopup({
   const terms = content.legal_terms;
   const link = "font-medium text-pink-700 underline underline-offset-2";
   return (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="terms-gate-title">
+    <div data-terms-gate="" className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="terms-gate-title">
       <motion.div className="absolute inset-0 bg-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} />
       <motion.div
         className="relative w-full sm:max-w-md max-h-[92dvh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden"
