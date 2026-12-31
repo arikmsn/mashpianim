@@ -193,10 +193,11 @@ export default function BrandProductsPage() {
     setShowAddModal(true);
   }
 
-  // Closing without saving (X, Escape, "ביטול") keeps a new product's draft for the next time; nothing closes
-  // while a save is running
+  // Closing without saving (X, Escape, "ביטול") keeps a new product's draft for the next time; a changed edit has no
+  // draft to fall back on, so it asks first; nothing closes while a save is running
   function dismissModal() {
     if (saving) return;
+    if (editingProduct && isDirty && !window.confirm("לסגור בלי לשמור את השינויים?")) return;
     setShowAddModal(false);
   }
 
@@ -236,11 +237,13 @@ export default function BrandProductsPage() {
     return { ok: true, url: data.url };
   }
 
-  // After a successful save: close, forget the draft, and start the next product from an empty form
+  // After a successful save: close and start the next product from an empty form. Only a saved *new* product forgets
+  // its draft — saving an edit must not throw away a new product's draft that may be waiting for its next open
   function closeAfterSave() {
+    const savedNewProduct = !editingProduct;
     setShowAddModal(false);
     resetForm();
-    clearProductDraft();
+    if (savedNewProduct) clearProductDraft();
     clearCache(PRODUCTS_URL);
   }
 

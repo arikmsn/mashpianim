@@ -1,6 +1,6 @@
 # Mashpian — Developer Handoff
 
-Last updated: 2026-12-31 (migration 029: pg_cron prunes `qa_agent_tokens`, §4). Written for whoever (human or AI) picks up development next.
+Last updated: 2026-12-31 (browser-side picture preparation and the add-product draft, §5–§6; latest DB change: migration 029, §4). Written for whoever (human or AI) picks up development next.
 Read this together with `CLAUDE.md` (conventions) and the product spec doc:
 https://claude.ai/artifact/NGJAQESGe2XRZxzU6VSkRx (Hebrew, living document — journeys, rules, roadmap, open decisions).
 
