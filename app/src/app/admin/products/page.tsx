@@ -8,6 +8,8 @@ import { isAdminProductFilter, productStatusLabel, productTypeLabel, type AdminP
 import { connectionStatusLabel } from "@/lib/admin-connections";
 import { PRODUCT_CATEGORIES } from "@/lib/categories";
 import { formatDateTimeHe } from "@/lib/dates";
+import { prepareImageForUpload } from "@/lib/image-prep";
+import { imageUploadErrorMessage } from "@/lib/uploads";
 
 // The products on the site (owner, 2026-11-24): every product with its business, status, price and the hearts on
 // it; a detail view with who hearted it and what came of it; an editor for the fields (a bad picture, a wrong
@@ -245,11 +247,14 @@ function ProductsContent() {
   async function uploadImage(file: File) {
     setUploading(true);
     try {
+      // Checked and downscaled in the browser first: Vercel refuses a body above 4.5 MB before our route runs
+      const prepared = await prepareImageForUpload(file);
+      if (!prepared.ok) throw new Error(prepared.error);
       const fd = new FormData();
-      fd.append("image", file);
+      fd.append("image", prepared.file);
       const res = await fetch("/api/products/upload-image", { method: "POST", body: fd });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.url) throw new Error(json.error || "שגיאה בהעלאת התמונה");
+      if (!res.ok || !json.url) throw new Error(imageUploadErrorMessage(res.status, json.error));
       setForm((f) => (f ? { ...f, image_url: json.url as string } : f));
       toast("התמונה הועלתה, לא לשכוח לשמור", "success");
     } catch (err) {

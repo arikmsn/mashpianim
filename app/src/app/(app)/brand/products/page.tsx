@@ -1,11 +1,25 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Card, Badge, Button, Modal, Input, Textarea, FilePicker, useToast } from "@/components/ui";
 import { PRODUCT_CATEGORIES, CUSTOM_CATEGORY_MAX, displayCategory } from "@/lib/categories";
 import { BRIEF_SECTIONS, hasBriefContent, type BriefData } from "@/lib/brief";
+import { clearCache, swrFetch } from "@/lib/client-cache";
+import { imageUploadErrorMessage } from "@/lib/uploads";
+import { describePreparedImage, prepareImageForUpload } from "@/lib/image-prep";
+import {
+  EMPTY_PRODUCT_FORM,
+  OTHER_CATEGORY,
+  clearProductDraft,
+  isSameForm,
+  readProductDraft,
+  validateProductForm,
+  writeProductDraft,
+  type ProductDraft,
+  type ProductFormValues,
+} from "@/lib/product-form";
 
 interface Product {
   id: string;
@@ -32,25 +46,31 @@ const shippingLabels: Record<string, string> = {
   pickup: "איסוף עצמי",
 };
 
-const OTHER = "אחר";
+const OTHER = OTHER_CATEGORY;
+const PRODUCTS_URL = "/api/products?brand=me";
 // The product form asks only for the general brief direction; the full brief has its own screen
 const briefTypes = BRIEF_SECTIONS[0];
 
-const emptyForm = {
-  name: "",
-  description: "",
-  price: "",
-  brief: "",
-  briefTypes: [] as string[],
-  imageUrl: "",
-  shippingPolicy: "free",
-  category: "",
-  categoryCustom: "",
-  productType: "physical" as "physical" | "digital",
-  digitalAccessType: "",
-  digitalAccessInstructions: "",
-  digitalAccessDurationDays: "",
-};
+const emptyForm: ProductFormValues = EMPTY_PRODUCT_FORM;
+
+// The form as the edit dialog opens it for an existing product (also the baseline for "has anything changed?")
+function formFromProduct(product: Product): ProductFormValues {
+  return {
+    name: product.name,
+    description: product.description,
+    price: String(product.price),
+    brief: product.brief || "",
+    briefTypes: Array.isArray(product.briefData?.see) ? product.briefData.see : [],
+    imageUrl: product.imageUrl || "",
+    shippingPolicy: product.shippingPolicy,
+    category: product.categoryCustom ? OTHER : product.category || "",
+    categoryCustom: product.categoryCustom || "",
+    productType: product.productType || "physical",
+    digitalAccessType: product.digitalAccessType || "",
+    digitalAccessInstructions: product.digitalAccessInstructions || "",
+    digitalAccessDurationDays: product.digitalAccessDurationDays ? String(product.digitalAccessDurationDays) : "",
+  };
+}
 
 function ProductsSkeleton() {
   return (
@@ -107,11 +127,128 @@ export default function BrandProductsPage() {
   const [briefPromptFor, setBriefPromptFor] = useState<Product | null>(null);
   const { toast } = useToast();
 
-  const [formData, setFormData] = useState({ ...emptyForm });
+  const [formData, setFormData] = useState<ProductFormValues>({ ...emptyForm });
+  // The picture as it will be uploaded (already checked and, if needed, downscaled in the browser)
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageInfo, setImageInfo] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [imagePreparing, setImagePreparing] = useState(false);
+  // What went wrong with the last save attempt — shown inside the dialog, next to the buttons, so a failure never
+  // closes the form (owner, 2026-12-31: a business lost the form three times)
+  const [formError, setFormError] = useState<string | null>(null);
+  // A draft restored from an earlier attempt in this tab (failed save, dismissed dialog, page reload)
+  const [restoredDraft, setRestoredDraft] = useState<ProductDraft | null>(null);
+  // The last picture uploaded successfully: a retry after a failed save reuses its URL instead of uploading again
+  const uploadedImage = useRef<{ file: File; url: string } | null>(null);
+  // Ignores the result of an image preparation that a newer pick (or a reset) has superseded
+  const imagePickSeq = useRef(0);
 
+  const isDirty = !!imageFile || !isSameForm(formData, editingProduct ? formFromProduct(editingProduct) : emptyForm);
+
+  // Draft: every change to a new product's form goes to sessionStorage while the dialog is open (edits of an
+  // existing product are not drafted — they would overwrite the new-product draft); an empty form clears it
   useEffect(() => {
-    fetchProducts();
+    if (!showAddModal || editingProduct) return;
+    if (isSameForm(formData, emptyForm)) clearProductDraft();
+    else writeProductDraft(formData, !!imageFile);
+  }, [formData, imageFile, showAddModal, editingProduct]);
+
+  // The preview's object URL is released when it is replaced or when the page goes away
+  useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview); }, [imagePreview]);
+
+  function clearImagePick() {
+    setImageFile(null);
+    setImagePreview(null);
+    setImageInfo(null);
+    setImageError(null);
+    setImagePreparing(false);
+    uploadedImage.current = null;
+    imagePickSeq.current += 1;
+  }
+
+  function resetForm() {
+    setFormData({ ...emptyForm, briefTypes: [] });
+    clearImagePick();
+    setEditingProduct(null);
+    setFormError(null);
+    setRestoredDraft(null);
+  }
+
+  // "+ הוספת מוצר": an unfinished draft from this tab comes back with a notice; otherwise an empty form
+  function openAddModal() {
+    resetForm();
+    const draft = readProductDraft();
+    if (draft) {
+      setFormData(draft.form);
+      setRestoredDraft(draft);
+    }
+    setShowAddModal(true);
+  }
+
+  function openEditModal(product: Product) {
+    resetForm();
+    setFormData(formFromProduct(product));
+    setEditingProduct(product);
+    setShowAddModal(true);
+  }
+
+  // Closing without saving (X, Escape, "ביטול") keeps a new product's draft for the next time; nothing closes
+  // while a save is running
+  function dismissModal() {
+    if (saving) return;
+    setShowAddModal(false);
+  }
+
+  // "נקה טופס" on the restore notice: start over and forget the draft
+  function discardDraft() {
+    resetForm();
+    clearProductDraft();
+  }
+
+  // A picked picture is checked and downscaled right away, so a file the browser cannot read or shrink is reported
+  // before "הוספת מוצר" — the form stays as it is
+  async function handleImagePicked(picked: File | null) {
+    clearImagePick();
+    if (!picked) return;
+    const seq = imagePickSeq.current;
+    setImagePreparing(true);
+    const result = await prepareImageForUpload(picked);
+    if (seq !== imagePickSeq.current) return;
+    setImagePreparing(false);
+    if (!result.ok) {
+      setImageError(result.error);
+      return;
+    }
+    setImageFile(result.file);
+    setImagePreview(URL.createObjectURL(result.file));
+    setImageInfo(describePreparedImage(result));
+    setFormData((p) => ({ ...p, imageUrl: "" }));
+  }
+
+  // Uploads the prepared picture through our API route (a 413 arrives from Vercel itself, without a JSON body)
+  async function uploadProductImage(file: File): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+    const fd = new FormData();
+    fd.append("image", file);
+    const res = await fetch("/api/products/upload-image", { method: "POST", body: fd });
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!res.ok || !data.url) return { ok: false, error: imageUploadErrorMessage(res.status, data.error) };
+    return { ok: true, url: data.url };
+  }
+
+  // After a successful save: close, forget the draft, and start the next product from an empty form
+  function closeAfterSave() {
+    setShowAddModal(false);
+    resetForm();
+    clearProductDraft();
+    clearCache(PRODUCTS_URL);
+  }
+
+  // The list renders from the client cache at once and refreshes from the network (lib/client-cache.ts)
+  useEffect(() => {
+    swrFetch<{ products?: Record<string, unknown>[] }>(PRODUCTS_URL, (data) => {
+      setProducts((data.products || []).map((p) => mapProduct(p)));
+    }).finally(() => setLoading(false));
   }, []);
 
   // "/brand/products?add=1" opens the add form straight away (the home's "add your first product" nudge,
@@ -124,82 +261,34 @@ export default function BrandProductsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function fetchProducts() {
-    try {
-      const res = await fetch("/api/products?brand=me");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.products && data.products.length > 0) {
-          setProducts(data.products.map((p: Record<string, unknown>) => mapProduct(p)));
-          setLoading(false);
-          return;
-        }
-      }
-    } catch {
-      // API unavailable
-    }
-    setProducts([]);
-    setLoading(false);
-  }
-
-  function resetForm() {
-    setFormData({ ...emptyForm, briefTypes: [] });
-    setImageFile(null);
-    setEditingProduct(null);
-  }
-
-  function openAddModal() {
-    resetForm();
-    setShowAddModal(true);
-  }
-
-  function openEditModal(product: Product) {
-    setFormData({
-      name: product.name,
-      description: product.description,
-      price: String(product.price),
-      brief: product.brief || "",
-      briefTypes: Array.isArray(product.briefData?.see) ? product.briefData.see : [],
-      imageUrl: product.imageUrl || "",
-      shippingPolicy: product.shippingPolicy,
-      category: product.categoryCustom ? OTHER : product.category || "",
-      categoryCustom: product.categoryCustom || "",
-      productType: product.productType || "physical",
-      digitalAccessType: product.digitalAccessType || "",
-      digitalAccessInstructions: product.digitalAccessInstructions || "",
-      digitalAccessDurationDays: product.digitalAccessDurationDays ? String(product.digitalAccessDurationDays) : "",
-    });
-    setImageFile(null);
-    setEditingProduct(product);
-    setShowAddModal(true);
-  }
-
   async function handleSubmit() {
-    if (!formData.name.trim() || !formData.price) {
-      toast("שם ושווי מוצר חובה", "error");
+    const problem = validateProductForm(formData);
+    if (problem) {
+      setFormError(problem);
       return;
     }
-    if (formData.category === OTHER && !formData.categoryCustom.trim()) {
-      toast("כתבו את הקטגוריה האחרת או בחרו מהרשימה", "error");
+    if (imagePreparing) {
+      setFormError("התמונה עדיין בהכנה — עוד רגע ואפשר לשמור");
       return;
     }
 
+    setFormError(null);
     setSaving(true);
     try {
       let imageUrl = formData.imageUrl.trim() || null;
 
-      // Upload image file if selected
+      // The picked picture goes up first; after a failed save the same picture is not uploaded twice
       if (imageFile) {
-        const imgFormData = new FormData();
-        imgFormData.append("image", imageFile);
-        const uploadRes = await fetch("/api/products/upload-image", { method: "POST", body: imgFormData });
-        if (uploadRes.ok) {
-          const uploadData = await uploadRes.json();
-          imageUrl = uploadData.url;
+        if (uploadedImage.current && uploadedImage.current.file === imageFile) {
+          imageUrl = uploadedImage.current.url;
         } else {
-          toast("שגיאה בהעלאת התמונה", "error");
-          setSaving(false);
-          return;
+          const uploaded = await uploadProductImage(imageFile);
+          if (!uploaded.ok) {
+            setFormError(uploaded.error);
+            return;
+          }
+          uploadedImage.current = { file: imageFile, url: uploaded.url };
+          imageUrl = uploaded.url;
         }
       }
 
@@ -232,6 +321,7 @@ export default function BrandProductsPage() {
         });
         if (res.ok) {
           toast("המוצר עודכן בהצלחה", "success");
+          closeAfterSave();
           setProducts((prev) =>
             prev.map((p) =>
               p.id === editingProduct.id
@@ -255,7 +345,8 @@ export default function BrandProductsPage() {
             )
           );
         } else {
-          toast("שגיאה בעדכון המוצר", "error");
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          setFormError(errData.error || "שגיאה בעדכון המוצר. מה שמילאתם נשאר — נסו שוב");
         }
       } else {
         const res = await fetch("/api/products", {
@@ -265,8 +356,9 @@ export default function BrandProductsPage() {
         });
         if (res.ok) {
           const data = await res.json();
+          const createdAt = new Date().toISOString();
           const created: Product = {
-            id: data.product?.id || `local-${Date.now()}`,
+            id: data.product?.id || `local-${createdAt}`,
             name: body.name as string,
             description: body.description as string,
             price: body.price as number,
@@ -278,26 +370,26 @@ export default function BrandProductsPage() {
             category: (data.product?.category as string) || (body.category as string) || "",
             categoryCustom: (data.product?.category_custom as string) || (body.category_custom as string) || null,
             applicantsCount: 0,
-            createdAt: new Date().toISOString(),
+            createdAt,
             productType: (body.product_type as "physical" | "digital") || "physical",
             digitalAccessType: (body.digital_access_type as string) || null,
             digitalAccessInstructions: (body.digital_access_instructions as string) || null,
             digitalAccessDurationDays: (body.digital_access_duration_days as number) || null,
           };
           toast("המוצר נוסף בהצלחה!", "success");
+          closeAfterSave();
           setProducts((prev) => [created, ...prev]);
           if (data.product?.id) setBriefPromptFor(created);
         } else {
-          const errData = await res.json().catch(() => ({}));
-          toast((errData as any).error || "שגיאה בהוספת המוצר", "error");
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          setFormError(errData.error || "שגיאה בהוספת המוצר. מה שמילאתם נשאר — נסו שוב");
         }
       }
     } catch {
-      toast("שגיאה בשמירה", "error");
+      setFormError("השמירה נכשלה (בעיית רשת?). מה שמילאתם נשאר — נסו שוב");
     } finally {
+      // Only the saving flag: the dialog and its content stay until the save succeeds or the user closes it
       setSaving(false);
-      setShowAddModal(false);
-      resetForm();
     }
   }
 
@@ -310,13 +402,14 @@ export default function BrandProductsPage() {
         body: JSON.stringify({ status: newStatus }),
       });
       if (res.ok) {
+        clearCache(PRODUCTS_URL);
         setProducts((prev) =>
           prev.map((p) => (p.id === product.id ? { ...p, status: newStatus } : p))
         );
         toast(newStatus === "active" ? "המוצר הופעל — מופיע שוב ליוצרים" : "המוצר הושהה — לא מוצג ליוצרים עד להפעלה", "success");
       } else {
-        const data = await res.json().catch(() => ({}));
-        toast((data as any).error || "שגיאה בעדכון הסטטוס", "error");
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        toast(data.error || "שגיאה בעדכון הסטטוס", "error");
       }
     } catch {
       toast("שגיאה בעדכון הסטטוס", "error");
@@ -328,12 +421,13 @@ export default function BrandProductsPage() {
     try {
       const res = await fetch(`/api/products/${product.id}`, { method: "DELETE" });
       if (res.ok) {
+        clearCache(PRODUCTS_URL);
         setProducts((prev) => prev.filter((p) => p.id !== product.id));
         toast("המוצר נמחק", "success");
         setDeleteTarget(null);
       } else {
-        const data = await res.json().catch(() => ({}));
-        toast((data as any).error || "שגיאה במחיקה", "error");
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        toast(data.error || "שגיאה במחיקה", "error");
       }
     } catch {
       toast("שגיאה במחיקה", "error");
@@ -499,13 +593,27 @@ export default function BrandProductsPage() {
         </div>
       </Modal>
 
+      {/* A stray click outside the dialog must not throw away what was typed (closeOnBackdrop); the X, Escape and
+          "ביטול" still close it, and a new product's draft waits in sessionStorage for the next opening */}
       <Modal
         open={showAddModal}
-        onClose={() => { setShowAddModal(false); resetForm(); }}
+        onClose={dismissModal}
+        closeOnBackdrop={!isDirty && !saving}
         title={editingProduct ? "עריכת מוצר" : "הוספת מוצר חדש"}
         size="lg"
       >
         <div className="space-y-4 max-h-[60vh] overflow-y-auto">
+          {restoredDraft && (
+            <div role="status" className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+              <span>
+                שחזרנו את מה שהתחלתם למלא.
+                {restoredDraft.hadImage ? " את התמונה צריך לבחור שוב." : ""}
+              </span>
+              <button type="button" onClick={discardDraft} className="shrink-0 text-xs font-medium underline">
+                נקה טופס
+              </button>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-neutral-700 mb-1">שם המוצר *</label>
             <Input
@@ -528,7 +636,9 @@ export default function BrandProductsPage() {
             <label className="block text-sm font-medium text-neutral-700 mb-1">שווי מוצר (₪) *</label>
             <Input
               type="number"
-              placeholder="0"
+              min={1}
+              inputMode="decimal"
+              placeholder="למשל: 120"
               value={formData.price}
               onChange={(e) => setFormData((p) => ({ ...p, price: e.target.value }))}
             />
@@ -652,14 +762,23 @@ export default function BrandProductsPage() {
             <FilePicker
               accept="image/*"
               file={imageFile}
-              label="בחירת תמונה"
+              label={imagePreparing ? "מכינים את התמונה..." : "בחירת תמונה"}
               changeLabel="החלפת תמונה"
-              onChange={(f) => {
-                setImageFile(f);
-                if (f) setFormData((p) => ({ ...p, imageUrl: "" }));
-              }}
+              disabled={imagePreparing || saving}
+              onChange={handleImagePicked}
             />
-            {!imageFile && (
+            {imagePreview && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={imagePreview} alt="" className="mt-2 h-20 w-20 rounded-xl object-cover border border-neutral-100" />
+            )}
+            {imageInfo && <p className="text-xs text-neutral-500 mt-1">{imageInfo}</p>}
+            {imageError && (
+              <p role="alert" className="text-xs text-danger mt-1">
+                {imageError}
+              </p>
+            )}
+            <p className="text-xs text-neutral-400 mt-1">JPG, PNG או WebP; תמונה גדולה מוקטנת אוטומטית לפני ההעלאה.</p>
+            {!imageFile && !imagePreparing && (
               <div className="mt-2">
                 <p className="text-xs text-neutral-400 mb-1">או הדביקו קישור לתמונה:</p>
                 <Input
@@ -721,11 +840,17 @@ export default function BrandProductsPage() {
             />
           </div>
 
+          {formError && (
+            <p role="alert" className="text-sm text-danger bg-danger-soft border border-danger/20 rounded-xl px-3 py-2">
+              {formError}
+            </p>
+          )}
+
           <div className="flex gap-3 pt-2">
-            <Button fullWidth loading={saving} onClick={handleSubmit}>
+            <Button fullWidth loading={saving} disabled={imagePreparing} onClick={handleSubmit}>
               {editingProduct ? "עדכון מוצר" : "הוספת מוצר"}
             </Button>
-            <Button variant="ghost" fullWidth onClick={() => { setShowAddModal(false); resetForm(); }}>
+            <Button variant="ghost" fullWidth disabled={saving} onClick={dismissModal}>
               ביטול
             </Button>
           </div>

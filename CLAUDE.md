@@ -42,7 +42,7 @@ docs/                        # HANDOFF.md, design-research.md
 - Adapter pattern for external services (payments, messaging, invoicing)
 - RLS on every Supabase table; API routes check role + ownership explicitly
 - Client roles (anon/authenticated) are **read-only** at the database level (migration 007): never write to tables from the browser or with the session client — go through an API route (service role). Matching uses the `match_connection()` DB function
-- Uploads: videos go browser → Storage through `lib/storage-upload.ts` (progress) into `portfolio/<auth uid>/…`, then a `/api/videos/save-*` route records them; limits and MIME lists live in `lib/uploads.ts` (keep `MAX_VIDEO_MB` in sync with the `videos` bucket). Images go through API routes that sniff magic bytes
+- Uploads: videos go browser → Storage through `lib/storage-upload.ts` (progress) into `portfolio/<auth uid>/…`, then a `/api/videos/save-*` route records them; limits and MIME lists live in `lib/uploads.ts` (keep `MAX_VIDEO_MB` in sync with the `videos` bucket). Images are downscaled in the browser first (`lib/image-prep.ts`, ≤ 1600 px / ≈1.5 MB — Vercel refuses request bodies above 4.5 MB with 413 before our code runs) and then go through API routes that sniff magic bytes (`MAX_IMAGE_MB` = 4 is the server backstop)
 - Abuse control: public auth routes call `checkRateLimit()` (`lib/rate-limit.ts`, DB-backed); admin actions call `logActivity()`; deadlines/revision limit come from `getTimelineSettings()` — never hardcode them
 - Content moderation on chat (`lib/moderation/chat-filter.ts`); no direct contact info sharing
 - Use `as any` for Supabase rows (existing style); keep `tsc` clean; don't add new ESLint errors (some pre-existing ones remain)

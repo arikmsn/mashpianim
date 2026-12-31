@@ -11,6 +11,9 @@ interface ModalProps {
   title?: string;
   size?: "sm" | "md" | "lg" | "full";
   className?: string;
+  // A click on the dimmed backdrop closes the dialog unless a caller turns it off (a form with unsaved input keeps
+  // the X, Escape and its own buttons). Default true, as before.
+  closeOnBackdrop?: boolean;
 }
 
 const sizeMap = {
@@ -20,7 +23,7 @@ const sizeMap = {
   full: "max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)]",
 };
 
-function Modal({ open, onClose, children, title, size = "md", className }: ModalProps) {
+function Modal({ open, onClose, children, title, size = "md", className, closeOnBackdrop = true }: ModalProps) {
   const handleEsc = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -48,7 +51,7 @@ function Modal({ open, onClose, children, title, size = "md", className }: Modal
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            onClick={closeOnBackdrop ? onClose : undefined}
           />
           <motion.div
             className={cn(

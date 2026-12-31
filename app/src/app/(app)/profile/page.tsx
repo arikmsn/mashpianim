@@ -10,7 +10,8 @@ import { createClient } from "@/lib/supabase/client";
 import { swrFetch, clearCache, readCache, writeCache, fetchJson } from "@/lib/client-cache";
 import { generateVideoThumbnail } from "@/lib/video-thumbnail";
 import { uploadToStorage } from "@/lib/storage-upload";
-import { videoFileProblem, videoFileCodecProblem, MAX_VIDEO_MB } from "@/lib/uploads";
+import { videoFileProblem, videoFileCodecProblem, MAX_VIDEO_MB, imageUploadErrorMessage } from "@/lib/uploads";
+import { prepareImageForUpload } from "@/lib/image-prep";
 import { formatDateHe } from "@/lib/dates";
 import { ISRAEL_REGIONS } from "@/lib/regions";
 import { creditsCardHint } from "@/lib/credits";
@@ -201,15 +202,21 @@ function CreatorEditModal({
     e.target.value = "";
     setUploadingAvatar(true);
     try {
+      // Checked and downscaled in the browser first: Vercel refuses a body above 4.5 MB before our route runs
+      const prepared = await prepareImageForUpload(file);
+      if (!prepared.ok) {
+        toast(prepared.error, "error");
+        return;
+      }
       const fd = new FormData();
-      fd.append("avatar", file);
+      fd.append("avatar", prepared.file);
       const res = await fetch("/api/profile/upload-avatar", { method: "POST", body: fd });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.url) {
         setForm((prev) => ({ ...prev, avatar_url: data.url }));
         toast("התמונה הועלתה!", "success");
       } else {
-        toast(data.error || "שגיאה בהעלאה", "error");
+        toast(imageUploadErrorMessage(res.status, data.error), "error");
       }
     } catch {
       toast("שגיאה בהעלאת התמונה", "error");
@@ -377,15 +384,20 @@ function BrandEditModal({
     e.target.value = "";
     setUploadingLogo(true);
     try {
+      const prepared = await prepareImageForUpload(file);
+      if (!prepared.ok) {
+        toast(prepared.error, "error");
+        return;
+      }
       const formData = new FormData();
-      formData.append("avatar", file);
+      formData.append("avatar", prepared.file);
       const res = await fetch("/api/profile/upload-avatar", { method: "POST", body: formData });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.url) {
         setForm((prev) => ({ ...prev, logo_url: data.url }));
         toast("הלוגו עודכן!", "success");
       } else {
-        toast(data.error || "שגיאה בהעלאת הלוגו", "error");
+        toast(imageUploadErrorMessage(res.status, data.error), "error");
       }
     } catch {
       toast("שגיאה בהעלאת הלוגו", "error");
@@ -1390,7 +1402,8 @@ export default function ProfilePage() {
 
       <Modal
         open={showUploadModal}
-        onClose={() => { setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}
+        // A click outside the dialog while the video is going up must not hide the progress or drop the file
+        onClose={() => { if (uploading) return; setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}
         title="העלאת סרטון לפורטפוליו"
         size="lg"
       >
