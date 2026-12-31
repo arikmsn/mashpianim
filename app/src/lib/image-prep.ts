@@ -6,7 +6,7 @@
 // 2026-12-31 while adding a product (STATUS item 30). The picture is sniffed, decoded and, when needed, downscaled
 // to a JPEG here, so what gets uploaded is always small. The maths and the messages are pure (unit-tested);
 // only prepareImageForUpload touches the DOM.
-import { MAX_IMAGE_BYTES, detectImageType, formatMb } from "./uploads.ts";
+import { detectImageType, formatMb } from "./uploads.ts";
 
 // What we aim for after downscaling — far below MAX_IMAGE_BYTES and Vercel's 4.5 MB
 export const IMAGE_UPLOAD_TARGET_BYTES = Math.round(1.5 * 1024 * 1024);
@@ -78,9 +78,15 @@ export function imageInputProblem(size: number): string | null {
   return size > IMAGE_INPUT_HARD_CAP_BYTES ? IMAGE_MESSAGES.tooBigToTry(size) : null;
 }
 
-export function jpegFileName(name: string): string {
+function withExtension(name: string, ext: string): string {
   const base = (name || "image").replace(/\.[^.]+$/, "");
-  return `${base || "image"}.jpg`;
+  return `${base || "image"}.${ext}`;
+}
+export function jpegFileName(name: string): string {
+  return withExtension(name, "jpg");
+}
+export function pngFileName(name: string): string {
+  return withExtension(name, "png");
 }
 
 export interface PreparedImage {
@@ -101,16 +107,19 @@ export function sizeLabel(bytes: number): string {
 
 export function describePreparedImage(p: PreparedImage): string {
   if (!p.reencoded) return `התמונה מוכנה להעלאה (${sizeLabel(p.bytes)})`;
+  // Re-encoded for its size or its format but not actually smaller (a tiny oversized PNG, say): "adjusted", not "shrunk"
+  if (p.bytes >= p.originalBytes) return `התמונה הותאמה להעלאה (${sizeLabel(p.bytes)})`;
   return `התמונה הוקטנה מ-${sizeLabel(p.originalBytes)} ל-${sizeLabel(p.bytes)} ומוכנה להעלאה`;
 }
 
-// DOM part: decodes the file (the browser applies the EXIF orientation), keeps it as it is when the server would
-// take it, otherwise paints it onto a white canvas (transparency would turn black in a JPEG) and exports a JPEG,
-// stepping down the ladder until the result is under the target.
+// DOM part: decodes the file (the browser applies the EXIF orientation) and keeps it as it is when the server would
+// take it. Otherwise it is redrawn at ladder size: a PNG (a logo, a cut-out) is tried as a PNG first, so it keeps its
+// transparency and crisp edges whenever the downscaled PNG fits the target; everything else — and a PNG that is
+// still too big — goes onto a white canvas (transparency would turn black) and out as a JPEG, stepping down the
+// ladder until the result is under the target.
 export async function prepareImageForUpload(file: File): Promise<PrepareResult> {
   const hard = imageInputProblem(file.size);
   if (hard) return { ok: false, error: hard };
-  if (file.size > MAX_IMAGE_BYTES && file.size > IMAGE_INPUT_HARD_CAP_BYTES) return { ok: false, error: IMAGE_MESSAGES.tooBigToTry(file.size) };
 
   let kind: ImageKind = "unknown";
   try {
@@ -138,6 +147,18 @@ export async function prepareImageForUpload(file: File): Promise<PrepareResult> 
       return { ok: true, file, originalBytes: file.size, bytes: file.size, width, height, reencoded: false };
     }
 
+    const encode = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+    const prepared = (blob: Blob, name: string, type: string, dims: { width: number; height: number }): PreparedImage => ({
+      ok: true,
+      file: new File([blob], name, { type }),
+      originalBytes: file.size,
+      bytes: blob.size,
+      width: dims.width,
+      height: dims.height,
+      reencoded: true,
+    });
+    let pngTried = kind !== "png";
     for (const step of IMAGE_ENCODE_LADDER) {
       const dims = fitWithin(width, height, step.side);
       const canvas = document.createElement("canvas");
@@ -145,22 +166,22 @@ export async function prepareImageForUpload(file: File): Promise<PrepareResult> 
       canvas.height = dims.height;
       const ctx = canvas.getContext("2d");
       if (!ctx) return { ok: false, error: IMAGE_MESSAGES.encodeFailed };
+      // A 2–3× reduction in one pass needs the better resampler, or textures and package text alias
+      ctx.imageSmoothingQuality = "high";
+      if (!pngTried) {
+        pngTried = true;
+        ctx.drawImage(img, 0, 0, dims.width, dims.height);
+        const png = await encode(canvas, "image/png");
+        if (png && png.size <= IMAGE_UPLOAD_TARGET_BYTES) return prepared(png, pngFileName(file.name), "image/png", dims);
+        ctx.clearRect(0, 0, dims.width, dims.height);
+      }
+      // JPEG has no alpha channel: white goes under the picture first
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, dims.width, dims.height);
       ctx.drawImage(img, 0, 0, dims.width, dims.height);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", step.quality));
+      const blob = await encode(canvas, "image/jpeg", step.quality);
       if (!blob) return { ok: false, error: IMAGE_MESSAGES.encodeFailed };
-      if (blob.size <= IMAGE_UPLOAD_TARGET_BYTES) {
-        return {
-          ok: true,
-          file: new File([blob], jpegFileName(file.name), { type: "image/jpeg" }),
-          originalBytes: file.size,
-          bytes: blob.size,
-          width: dims.width,
-          height: dims.height,
-          reencoded: true,
-        };
-      }
+      if (blob.size <= IMAGE_UPLOAD_TARGET_BYTES) return prepared(blob, jpegFileName(file.name), "image/jpeg", dims);
     }
     return { ok: false, error: IMAGE_MESSAGES.cannotShrink };
   } finally {

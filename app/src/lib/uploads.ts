@@ -89,6 +89,7 @@ export function storageUploadErrorMessage(status: number, body: string): string 
 // Maps a failed upload through our image API routes (products/upload-image, profile/upload-avatar) to a message the
 // user can act on. A 413 comes from Vercel itself, without our JSON body, when the request exceeds its 4.5 MB cap.
 export function imageUploadErrorMessage(status: number, serverError?: unknown): string {
+  if (status === 502 || status === 503 || status === 504) return "השירות לא זמין כרגע. נסו שוב בעוד רגע.";
   if (typeof serverError === "string" && serverError.trim()) return serverError;
   if (status === 413) return `התמונה גדולה מדי לשליחה (המגבלה ${MAX_IMAGE_MB}MB). בחרו תמונה קטנה יותר או צילום מסך שלה.`;
   if (status === 401 || status === 403) return "ההרשאה פגה. התחברו מחדש ונסו שוב.";

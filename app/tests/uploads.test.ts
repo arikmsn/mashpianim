@@ -91,6 +91,9 @@ describe("image upload limits (owner, 2026-12-31: a product photo was refused by
     assert.match(imageUploadErrorMessage(401), /התחברו/);
     assert.match(imageUploadErrorMessage(500, undefined), /שגיאה/);
     assert.match(imageUploadErrorMessage(500, 42), /שגיאה/, "a non-string error field is ignored");
+    assert.match(imageUploadErrorMessage(503, "Service unavailable"), /לא זמין/, "a gateway answer gets a fixed Hebrew line");
+    assert.doesNotMatch(imageUploadErrorMessage(503, "Service unavailable"), /Service/);
+    assert.match(imageUploadErrorMessage(502), /לא זמין/);
   });
 });
 

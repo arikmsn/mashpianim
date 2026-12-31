@@ -51,7 +51,7 @@ export function FilePicker({ accept, file, onChange, label = "בחירת קוב�
           <span className="flex items-center gap-2 min-w-0">
             <span className="truncate" dir="ltr">{file.name}</span>
             <span className="shrink-0 text-neutral-400">({formatSize(file.size)})</span>
-            <button type="button" onClick={() => onChange(null)} className="shrink-0 text-neutral-400 hover:text-red-500" aria-label="הסרת הקובץ">
+            <button type="button" disabled={disabled} onClick={() => { if (!disabled) onChange(null); }} className="shrink-0 text-neutral-400 hover:text-red-500 disabled:opacity-50 disabled:pointer-events-none" aria-label="הסרת הקובץ">
               ✕
             </button>
           </span>

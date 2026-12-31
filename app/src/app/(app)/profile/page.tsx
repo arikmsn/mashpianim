@@ -1455,7 +1455,7 @@ export default function ProfilePage() {
             <Button fullWidth loading={uploading} onClick={handleUploadVideo}>
               {uploading && uploadProgress !== null && uploadProgress < 100 ? `מעלה ${uploadProgress}%` : uploading ? "שומר..." : "העלאה"}
             </Button>
-            <Button variant="ghost" fullWidth onClick={() => { setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}>
+            <Button variant="ghost" fullWidth disabled={uploading} onClick={() => { if (uploading) return; setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}>
               ביטול
             </Button>
           </div>

@@ -10,6 +10,7 @@ import {
   fitWithin,
   imageInputProblem,
   jpegFileName,
+  pngFileName,
   needsReencode,
   sizeLabel,
   sniffImageKind,
@@ -127,6 +128,11 @@ describe("messages and names", () => {
       "התמונה מוכנה להעלאה (20 KB)",
       "small files read in KB, never 0.0MB"
     );
+    assert.equal(
+      describePreparedImage({ ok: true, file, originalBytes: 100 * 1024, bytes: 120 * 1024, width: 1600, height: 1200, reencoded: true }),
+      "התמונה הותאמה להעלאה (120 KB)",
+      "re-encoded for its size or format but not smaller: adjusted, not shrunk"
+    );
     assert.equal(sizeLabel(1024 * 1024), "1.0MB");
     assert.equal(sizeLabel(512), "1 KB");
   });
@@ -136,5 +142,7 @@ describe("messages and names", () => {
     assert.equal(jpegFileName("photo.final.png"), "photo.final.jpg");
     assert.equal(jpegFileName("noext"), "noext.jpg");
     assert.equal(jpegFileName(""), "image.jpg");
+    assert.equal(pngFileName("logo.PNG"), "logo.png");
+    assert.equal(pngFileName("cut-out"), "cut-out.png");
   });
 });

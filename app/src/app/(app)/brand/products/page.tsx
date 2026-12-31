@@ -143,6 +143,8 @@ export default function BrandProductsPage() {
   const uploadedImage = useRef<{ file: File; url: string } | null>(null);
   // Ignores the result of an image preparation that a newer pick (or a reset) has superseded
   const imagePickSeq = useRef(0);
+  // The restored draft had a picture that cannot be restored: the flag stays in the draft until a new pick or removal
+  const restoredHadImage = useRef(false);
 
   const isDirty = !!imageFile || !isSameForm(formData, editingProduct ? formFromProduct(editingProduct) : emptyForm);
 
@@ -151,7 +153,7 @@ export default function BrandProductsPage() {
   useEffect(() => {
     if (!showAddModal || editingProduct) return;
     if (isSameForm(formData, emptyForm)) clearProductDraft();
-    else writeProductDraft(formData, !!imageFile);
+    else writeProductDraft(formData, !!imageFile || restoredHadImage.current);
   }, [formData, imageFile, showAddModal, editingProduct]);
 
   // The preview's object URL is released when it is replaced or when the page goes away
@@ -165,6 +167,7 @@ export default function BrandProductsPage() {
     setImagePreparing(false);
     uploadedImage.current = null;
     imagePickSeq.current += 1;
+    restoredHadImage.current = false;
   }
 
   function resetForm() {
@@ -183,6 +186,7 @@ export default function BrandProductsPage() {
       setFormData(draft.form);
       setRestoredDraft(draft);
     }
+    restoredHadImage.current = !!draft?.hadImage;
     setShowAddModal(true);
   }
 
@@ -193,11 +197,15 @@ export default function BrandProductsPage() {
     setShowAddModal(true);
   }
 
-  // Closing without saving (X, Escape, "ביטול") keeps a new product's draft for the next time; a changed edit has no
-  // draft to fall back on, so it asks first; nothing closes while a save is running
+  // A changed edit has no draft to fall back on: whatever would throw it away (Escape, the X, "ביטול", the link to
+  // the brief screen) asks first. A new product never asks — it keeps its draft instead.
+  function confirmDiscardEdit(): boolean {
+    return !(editingProduct && isDirty) || window.confirm("לסגור בלי לשמור את השינויים?");
+  }
+
+  // Closing without saving keeps a new product's draft for the next time; nothing closes while a save is running
   function dismissModal() {
-    if (saving) return;
-    if (editingProduct && isDirty && !window.confirm("לסגור בלי לשמור את השינויים?")) return;
+    if (saving || !confirmDiscardEdit()) return;
     setShowAddModal(false);
   }
 
@@ -211,6 +219,10 @@ export default function BrandProductsPage() {
   // before "הוספת מוצר" — the form stays as it is
   async function handleImagePicked(picked: File | null) {
     clearImagePick();
+    // A new pick starts clean: an earlier failed upload's message must not sit above a picture that is ready, and
+    // once the user touches the picture the restored draft's "pick it again" hint is over
+    setFormError(null);
+    setRestoredDraft((r) => (r?.hadImage ? { ...r, hadImage: false } : r));
     if (!picked) return;
     const seq = imagePickSeq.current;
     setImagePreparing(true);
@@ -251,6 +263,8 @@ export default function BrandProductsPage() {
   useEffect(() => {
     swrFetch<{ products?: Record<string, unknown>[] }>(PRODUCTS_URL, (data) => {
       setProducts((data.products || []).map((p) => mapProduct(p)));
+      // Cached rows end the skeleton at once; the network refresh only updates the list
+      setLoading(false);
     }).finally(() => setLoading(false));
   }, []);
 
@@ -610,7 +624,7 @@ export default function BrandProductsPage() {
             <div role="status" className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
               <span>
                 שחזרנו את מה שהתחלתם למלא.
-                {restoredDraft.hadImage ? " את התמונה צריך לבחור שוב." : ""}
+                {restoredDraft.hadImage && !imageFile ? " את התמונה צריך לבחור שוב." : ""}
               </span>
               <button type="button" onClick={discardDraft} className="shrink-0 text-xs font-medium underline">
                 נקה טופס
@@ -823,7 +837,7 @@ export default function BrandProductsPage() {
               {editingProduct ? (
                 <>
                   בריף מפורט (אורך, סגנון, מה חייב להופיע) —{" "}
-                  <button type="button" className="text-pink-600 font-medium" onClick={() => { setShowAddModal(false); router.push(`/brand/products/${editingProduct.id}/brief`); }}>
+                  <button type="button" className="text-pink-600 font-medium" onClick={() => { if (saving || !confirmDiscardEdit()) return; setShowAddModal(false); router.push(`/brand/products/${editingProduct.id}/brief`); }}>
                     לעריכה במסך הבריף ›
                   </button>
                 </>

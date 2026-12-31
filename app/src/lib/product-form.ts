@@ -3,7 +3,8 @@
 // Owner, 2026-12-31 (STATUS item 30): a business lost the new-product form three times — the save handler wiped it
 // on every failure, and a click outside the dialog wiped it too. The draft lives in the client cache (sessionStorage),
 // so it survives a failed save, a dismissed dialog and a page reload, dies with the tab, and is dropped with the rest
-// of the cache when another user signs in on the same browser (QA-01). Pure except the three draft functions.
+// of the cache on every fresh login (login-client.tsx clears the cache before the new session starts) — so also when
+// another user signs in on the same browser (QA-01). Pure except the three draft functions.
 import { clearCache, readCache, writeCache } from "./client-cache.ts";
 
 export const OTHER_CATEGORY = "אחר";
@@ -58,7 +59,9 @@ export function validateProductForm(form: ProductFormValues): string | null {
   if (form.productType === "digital" && form.digitalAccessDurationDays.trim() && !(Number(form.digitalAccessDurationDays) > 0)) {
     return "תקופת הגישה צריכה להיות מספר ימים חיובי, או להישאר ריקה";
   }
-  if (form.imageUrl.trim() && !/^https?:\/\//i.test(form.imageUrl.trim())) return "קישור התמונה צריך להתחיל ב-https://";
+  // https only (the API stores the link as it is and the app serves it inside an https page); the message has no
+  // "://" because an RTL paragraph would render it as "//:https"
+  if (form.imageUrl.trim() && !/^https:\/\//i.test(form.imageUrl.trim())) return "קישור התמונה צריך להתחיל ב-https";
   return null;
 }
 

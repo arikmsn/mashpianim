@@ -1,5 +1,7 @@
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+// Type only (erased), so the fake sessionStorage below is installed before the library loads
+import type { ProductFormValues } from "../src/lib/product-form.ts";
 
 // Minimal in-memory stand-in for the browser's sessionStorage (same as client-cache.test.ts)
 class FakeStorage {
@@ -67,6 +69,7 @@ describe("validateProductForm (what the server would refuse, said before the req
 
   test("a pasted image link must be a web address; a physical product ignores the digital fields", () => {
     assert.match(validateProductForm({ ...filled, imageUrl: "not a link" }) || "", /https/);
+    assert.match(validateProductForm({ ...filled, imageUrl: "http://example.com/a.jpg" }) || "", /https/, "plain http is refused");
     assert.equal(validateProductForm({ ...filled, imageUrl: "https://example.com/a.jpg" }), null);
     assert.equal(validateProductForm({ ...filled, productType: "physical", digitalAccessType: "", digitalAccessDurationDays: "-3" }), null);
   });
@@ -78,13 +81,19 @@ describe("isSameForm", () => {
     assert.equal(isSameForm(filled, { ...filled }), true);
     assert.equal(isSameForm(filled, { ...filled, briefTypes: [] }), false);
     assert.equal(isSameForm(filled, { ...filled, name: "אחר" }), false);
+    const reordered = Object.fromEntries(Object.entries(filled).reverse()) as unknown as ProductFormValues;
+    assert.equal(isSameForm(filled, { ...reordered, extra: "ignored" } as ProductFormValues), true, "key order and unknown keys do not matter");
   });
 });
 
 describe("product draft (sessionStorage through the client cache)", () => {
-  test("round-trips the form and the had-a-picture flag, stored under the cache prefix", () => {
+  test("round-trips the form and the had-a-picture flag through sessionStorage, as after a reload", () => {
     writeProductDraft(filled, true);
-    assert.ok(storage.getItem(`mashpian:cache:${PRODUCT_DRAFT_KEY}`), "lives in sessionStorage, so it survives a reload");
+    const raw = storage.getItem(`mashpian:cache:${PRODUCT_DRAFT_KEY}`);
+    assert.ok(raw, "written to sessionStorage under the cache prefix");
+    // A reload starts with an empty in-memory cache and only the storage copy: drop both, put the raw entry back
+    clearProductDraft();
+    storage.setItem(`mashpian:cache:${PRODUCT_DRAFT_KEY}`, raw!);
     const draft = readProductDraft();
     assert.ok(draft);
     assert.deepEqual(draft.form, filled);
