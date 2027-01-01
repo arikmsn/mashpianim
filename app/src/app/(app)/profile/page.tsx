@@ -1402,8 +1402,10 @@ export default function ProfilePage() {
 
       <Modal
         open={showUploadModal}
-        // A click outside the dialog while the video is going up must not hide the progress or drop the file
-        onClose={() => { if (uploading) return; setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}
+        // A tap outside the dialog while the video is going up must not hide the progress; Escape, the X and ביטול still
+        // close it — the upload goes on in the background and toasts when it is done (as it always did)
+        onClose={() => { setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}
+        closeOnBackdrop={!uploading}
         title="העלאת סרטון לפורטפוליו"
         size="lg"
       >
@@ -1455,7 +1457,7 @@ export default function ProfilePage() {
             <Button fullWidth loading={uploading} onClick={handleUploadVideo}>
               {uploading && uploadProgress !== null && uploadProgress < 100 ? `מעלה ${uploadProgress}%` : uploading ? "שומר..." : "העלאה"}
             </Button>
-            <Button variant="ghost" fullWidth disabled={uploading} onClick={() => { if (uploading) return; setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}>
+            <Button variant="ghost" fullWidth onClick={() => { setShowUploadModal(false); setSelectedFile(null); setUploadTitle(""); }}>
               ביטול
             </Button>
           </div>
