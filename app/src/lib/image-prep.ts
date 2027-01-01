@@ -4,7 +4,7 @@
 // Why: Vercel rejects a function request body above 4.5 MB with 413 FUNCTION_PAYLOAD_TOO_LARGE before our code
 // runs, so a 6 MB phone photo never reached the server's own "too big" check — a business hit this twice on
 // 2026-12-31 while adding a product (STATUS item 30). The picture is sniffed, decoded and, when needed, downscaled
-// to a JPEG here, so what gets uploaded is always small. The maths and the messages are pure (unit-tested);
+// here (to a JPEG, or to a PNG when a PNG still fits the target), so what gets uploaded is always small. The maths and the messages are pure (unit-tested);
 // only prepareImageForUpload touches the DOM.
 import { detectImageType, formatMb } from "./uploads.ts";
 
